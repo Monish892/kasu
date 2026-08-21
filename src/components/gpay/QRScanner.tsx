@@ -5,26 +5,35 @@ import { ArrowLeft, ImageIcon } from "lucide-react";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 
-function parseQRData(data: string): { name: string; upiId: string; amount?: number } | null {
+export function parseQRData(data: string): { name: string; upiId: string; amount?: number } | null {
+  const value = data.trim();
+  if (!value) return null;
+
+  // UPI QR payloads use query parameters. URLSearchParams already decodes
+  // percent-encoding and '+' correctly, so do not decode pn a second time.
   try {
-    if (data.toLowerCase().startsWith("upi://")) {
-      const url = new URL(data);
-      const pa = url.searchParams.get("pa") || "";
-      const pn = url.searchParams.get("pn") || pa.split("@")[0] || "Unknown";
-      const am = url.searchParams.get("am");
-      return {
-        name: decodeURIComponent(pn),
-        upiId: pa,
-        amount: am ? parseFloat(am) : undefined,
-      };
+    const upiMatch = value.match(/(?:^|\s)(?:upi:\/\/|intent:\/\/)/i);
+    const upiPayload = upiMatch ? value.slice(upiMatch.index! + (upiMatch[0].startsWith(" ") ? 1 : 0)) : value;
+    if (/^(?:upi:\/\/|intent:\/\/)/i.test(upiPayload)) {
+      const query = upiPayload.includes("?") ? upiPayload.slice(upiPayload.indexOf("?") + 1).split("#")[0] : "";
+      const params = new URLSearchParams(query.replace(/;(?=[a-z]{2}=)/gi, "&"));
+      const upiId = (params.get("pa") || "").trim();
+      if (!upiId || !upiId.includes("@")) return null;
+      const name = (params.get("pn") || "").trim() || upiId.split("@")[0];
+      const amountValue = params.get("am")?.trim();
+      const amount = amountValue && /^\d+(?:\.\d+)?$/.test(amountValue) ? Number(amountValue) : undefined;
+      return { name, upiId, amount };
     }
-    if (data.includes("@")) {
-      return { name: data.split("@")[0], upiId: data };
-    }
-    return { name: data, upiId: data };
   } catch {
-    return { name: data, upiId: data };
+    return null;
   }
+
+  // Accept a plain VPA when a scanner returns one directly; reject arbitrary
+  // text/numbers instead of showing them as a merchant identity.
+  if (/^[^\s@]+@[^\s@]+$/.test(value)) {
+    return { name: value.split("@")[0], upiId: value };
+  }
+  return null;
 }
 
 const SCANNER_ID = "gpay-qr-reader";
